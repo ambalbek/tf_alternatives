@@ -9,7 +9,7 @@ been applied to a cluster; the chart was validated offline with `helm lint` and 
 chart/            umbrella chart "terrakube-platform" (vendored upstream chart in chart/charts)
 chart/values.yaml the complete, commented configuration
 values/           optional overlays: observability, external PostgreSQL, S3, Azure, Entra ID
-scripts/          gen-secrets, configure, render, preflight, install, smoke-test, hash-password
+scripts/          gen-secrets, configure, render, preflight, install, smoke-test, hash-password, gen-dynamic-credentials
 docs/             architecture.md, storage.md, operations.md, production.md, gitops-flux.md
 flux/             GitRepository, HelmRelease, ExternalSecret and Kustomization examples for Flux
 examples/         first CLI-driven workspace
@@ -104,6 +104,7 @@ Details, secret delivery options and per-environment layout: `docs/gitops-flux.m
 | Resource requests and limits | not documented; starting points marked `[assume]` in the values | |
 
 Where state is stored and how to move it to Azure Blob storage is in `docs/storage.md`.
+Everything Azure (Blob, PostgreSQL Flexible Server, Key Vault, Entra ID, dynamic credentials, Azure DevOps, AKS) is in `docs/azure.md`.
 Deploying through Flux, with secrets from a key vault or SOPS, is in `docs/gitops-flux.md` and `flux/`.
 Known limits of the local-user model and the path to production are in `docs/production.md`.
 Day-2 procedures (adding users, backups, upgrades, rotation) are in `docs/operations.md`.

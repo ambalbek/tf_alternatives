@@ -203,3 +203,5 @@ and `extraExecutorEgress`, and remove it from `privateCidrs` exclusions if it ov
 | AWS S3 | `values/storage-s3.yaml` | none with `AwsEnableRoleAuth`; bind the IAM role to the three ServiceAccounts | the only documented keyless mode |
 | Google Cloud Storage | not provided | service-account JSON key in values | documented, but the key would be inline; ask if you need it |
 | External MinIO or S3-compatible | adapt `storage-s3.yaml` with `terrakube.storage.minio.*` | access key and secret | tuning variables `AwsEndpointRegion`, `AwsPathStyleAccess`, `AwsChunkedEncodingEnabled`, `AwsChecksumValidationEnabled` |
+
+For the other Azure pieces (database, Key Vault, Entra ID, dynamic credentials, AKS) see `docs/azure.md`.
