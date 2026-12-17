@@ -1,0 +1,261 @@
+{{- /*
+Network policies derived from the component flow matrix in docs/architecture.md.
+Terrakube documents no NetworkPolicies; this is a design of this kit. Disabled by default
+because it needs the ingress controller namespace label and the CIDRs of your external
+services. Enable after the smoke tests pass.
+
+Pod selectors use the labels the upstream chart and its subcharts set:
+  terrakube components: app.kubernetes.io/component=terrakube-{api,executor,registry,ui,openldap}
+  dex subchart:         app.kubernetes.io/name=dex
+  postgresql subchart:  app.kubernetes.io/name=postgresql
+  minio subchart:       app.kubernetes.io/name=minio
+  valkey subchart:      app.kubernetes.io/name=valkey
+*/ -}}
+{{- if .Values.networkPolicies.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- $ing := .Values.networkPolicies.ingressNamespaceSelector }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-default-deny
+  namespace: {{ $ns }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Everyone may resolve DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-allow-dns
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# Ingress controller -> UI, API, registry, Dex.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-from-ingress
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [terrakube-ui, terrakube-api, terrakube-registry]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $ing | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 8075 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-dex-from-ingress
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: dex
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $ing | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 5556 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: terrakube-openldap
+      ports:
+        - { protocol: TCP, port: 1389 }
+---
+# OpenLDAP accepts only Dex.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-openldap
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: terrakube-openldap
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: dex
+      ports:
+        - { protocol: TCP, port: 1389 }
+---
+# API: in from ingress (above), executor and registry; out to DB, Valkey, MinIO, executor, internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-api
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: terrakube-api
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [terrakube-executor, terrakube-registry]
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgresql
+      ports: [{ protocol: TCP, port: 5432 }]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: valkey
+      ports: [{ protocol: TCP, port: 6379 }]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: minio
+      ports: [{ protocol: TCP, port: 9000 }]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: terrakube-executor
+      ports: [{ protocol: TCP, port: 8090 }]
+    # Dex discovery (own public URL through the ingress), GitHub API and webhooks,
+    # releases.hashicorp.com, api.github.com, notification webhooks.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicies.privateCidrs | nindent 14 }}
+      ports: [{ protocol: TCP, port: 443 }]
+    {{- with .Values.networkPolicies.extraApiEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# Executor: in from API only; out to API, Valkey, MinIO, Git, release index, cloud APIs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-executor
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: terrakube-executor
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: terrakube-api
+      ports: [{ protocol: TCP, port: 8090 }]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: terrakube-api
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: valkey
+      ports: [{ protocol: TCP, port: 6379 }]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: minio
+      ports: [{ protocol: TCP, port: 9000 }]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicies.privateCidrs | nindent 14 }}
+      ports: [{ protocol: TCP, port: 443 }, { protocol: TCP, port: 22 }]
+    {{- with .Values.networkPolicies.extraExecutorEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# Registry: in from ingress (above); out to API, MinIO and its public Dex issuer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-registry
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: terrakube-registry
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: terrakube-api
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: minio
+      ports: [{ protocol: TCP, port: 9000 }]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicies.privateCidrs | nindent 14 }}
+      ports: [{ protocol: TCP, port: 443 }]
+---
+# Bundled data services accept only Terrakube components.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: terrakube-data-services
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [postgresql, valkey, minio]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [terrakube-api, terrakube-executor, terrakube-registry]
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: minio   # MinIO provisioning job creates the bucket
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 6379 }
+        - { protocol: TCP, port: 9000 }
+{{- end }}

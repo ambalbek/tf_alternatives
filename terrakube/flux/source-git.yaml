@@ -1,0 +1,20 @@
+# Source: this repository. Replace url and branch. For a private repo add secretRef with a
+# deploy key or token (flux create secret git ...).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: terrakube-kit
+  namespace: flux-system
+spec:
+  interval: 5m
+  url: https://github.com/CHANGE_ME_ORG/CHANGE_ME_REPO.git
+  ref:
+    branch: main           # or tag: v1.0.0 for promotion by tag
+  # secretRef:
+  #   name: terrakube-kit-git-auth
+  # Keep the artifact small: only the kit is needed.
+  ignore: |
+    /*
+    !/terrakube/
+    /terrakube/secrets.local/
+    /terrakube/rendered/

@@ -1,0 +1,10 @@
+# Azure Storage Account. Containers required: registry, tfstate, tfoutput, content. [docs: Azure Storage Account]
+# Install with: --set-string terrakube.storage.azure.storageAccountAccessKey="$AZURE_STORAGE_KEY"
+# Keyless (workload identity) access to Blob storage is not documented by Terrakube.
+terrakube:
+  storage:
+    defaultStorage: false
+    azure:
+      storageAccountName: "CHANGE_ME"
+      storageAccountResourceGroup: "CHANGE_ME"
+      storageAccountAccessKey: ""

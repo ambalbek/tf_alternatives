@@ -1,0 +1,26 @@
+Terrakube {{ .Chart.AppVersion }} (upstream chart 4.7.20) has been submitted to the cluster.
+
+UI:        {{ if .Values.terrakube.ingress.useTls }}https{{ else }}http{{ end }}://{{ .Values.terrakube.ingress.ui.domain }}
+API:       {{ if .Values.terrakube.ingress.useTls }}https{{ else }}http{{ end }}://{{ .Values.terrakube.ingress.api.domain }}
+Registry:  {{ if .Values.terrakube.ingress.useTls }}https{{ else }}http{{ end }}://{{ .Values.terrakube.ingress.registry.domain }}
+Dex:       {{ .Values.terrakube.dex.config.issuer }}
+
+Wait for all pods:
+  kubectl -n {{ .Release.Namespace }} get pods -w
+
+Sign in with the local users defined in localUsers.users (email + password).
+Members of the group "{{ .Values.terrakube.security.adminGroup }}" can create organizations.
+
+First steps (docs.terrakube.io -> Getting started -> Your First Run):
+  1. Create an organization.
+  2. Settings -> Teams -> create a team named exactly like an LDAP group, e.g. {{ .Values.terrakube.security.adminGroup }}.
+  3. Create a workspace and start a run.
+
+Terraform CLI (needs HTTPS):
+  terraform login {{ .Values.terrakube.ingress.api.domain }}
+{{- if not .Values.terrakube.ingress.useTls }}
+
+WARNING: TLS is off. The UI works over HTTP, but Terraform and OpenTofu refuse a plain-HTTP
+registry and remote backend, so `terraform login`, the cloud block and private modules
+will not work until you enable TLS (docs: Ingress Configuration -> Things that must line up).
+{{- end }}

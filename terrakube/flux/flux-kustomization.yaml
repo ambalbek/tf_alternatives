@@ -1,0 +1,25 @@
+# Lives in the fleet repository; points at this folder inside the kit source.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: terrakube
+  namespace: flux-system
+spec:
+  interval: 10m
+  sourceRef:
+    kind: GitRepository
+    name: terrakube-kit
+  path: ./terrakube/flux
+  prune: true
+  wait: true
+  timeout: 25m
+  # Needed only if you commit SOPS-encrypted Secrets in this folder.
+  # decryption:
+  #   provider: sops
+  #   secretRef:
+  #     name: sops-age
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: terrakube
+      namespace: terrakube

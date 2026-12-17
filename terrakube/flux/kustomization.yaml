@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - source-git.yaml
+  - externalsecret.yaml              # or, with SOPS, secret-values.sops.yaml instead (encrypted copy of secret-values.example.yaml)
+  - helmrelease.yaml

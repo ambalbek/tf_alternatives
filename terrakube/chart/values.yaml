@@ -1,0 +1,496 @@
+# =============================================================================
+# terrakube-platform: complete values for a self-contained Terrakube
+#
+# Upstream chart: terrakube 4.7.20 (Terrakube 2.34.3), vendored in ./charts.
+# Sign-in: local username/password through the bundled OpenLDAP directory, with
+# users and groups rendered from `localUsers` below (hashed passwords only).
+# Data services: bundled PostgreSQL, MinIO and Valkey from the upstream chart.
+#
+# Labels used in comments:
+#   [docs]   docs.terrakube.io page
+#   [chart]  behaviour read from the upstream chart templates at tag terrakube-4.7.20
+#   [dex]    Dex subchart 0.24.0 / Dex 2.44.0 feature
+#   [sub:*]  value of a bundled subchart (postgresql 16.7.27, minio 17.0.21, valkey 0.9.4)
+#   [assume] a choice of this kit, tune freely
+#
+# Hostnames: run `scripts/configure.sh <base-domain> [https|http] [cluster-issuer]`
+# instead of editing the three *.terrakube.example.com names by hand.
+#
+# Secrets are NOT in this file. scripts/install.sh passes them with --set-string from
+# secrets.local/secrets.env (created by scripts/gen-secrets.sh):
+#   terrakube.security.patSecret, terrakube.security.internalSecret   [docs: Token Security]
+#   terrakube.openldap.adminPass                                        [chart: deployment-openldap.yaml]
+#   terrakube.postgresql.auth.password                                  [chart: secrets-api.yaml]
+#   terrakube.minio.auth.rootPassword                                   [chart: secrets-api/executor/registry.yaml]
+#   terrakube.valkey.auth.aclUsers.default.password                     [chart: secrets-api/executor.yaml]
+# =============================================================================
+
+terrakube:
+  # Used as the prefix of Service names (terrakube-api-service, ...). [chart]
+  name: "terrakube"
+
+  # ---------------------------------------------------------------------------
+  # Sign-in and internal security  [docs: User Authentication (DEX), Token Security]
+  # ---------------------------------------------------------------------------
+  security:
+    # Local users: keep the bundled OpenLDAP. Set false (and localUsers.enabled=false)
+    # when switching to Entra ID / Okta, see values/idp-entra-id.yaml.
+    useOpenLDAP: true
+    # true = this chart renders the users LDIF (templates/secret-openldap-users.yaml)
+    # and the upstream chart does not render its public demo users. [chart: secret-openldap.yaml]
+    existingSecret: true
+    ldapConfigSecretName: terrakube-openldap-secrets
+    # Members of this LDAP group can create organizations and manage team access.
+    # Must match a group in localUsers.groups exactly (case sensitive). [docs: Security]
+    adminGroup: "TERRAKUBE_ADMIN"
+    # Must equal dex.config.staticClients[0].id below. [docs: User Authentication (DEX)]
+    dexClientId: "terrakube"
+    dexClientScope: "email openid profile offline_access groups"
+    dexIssuerUri: "https://api.terrakube.example.com/dex"
+    # Provided at install time (32 characters each, `openssl rand -hex 16`). [docs: Token Security]
+    patSecret: ""
+    internalSecret: ""
+
+  openldap:
+    image: "bitnamilegacy/openldap"
+    # Pinned instead of the chart default "latest". Bitnami legacy images are frozen
+    # since 2025-08; acceptable for local users, see docs/production.md. [assume]
+    version: "2.6.10-debian-12-r4"
+    adminUser: "admin"
+    # Root DN password of the directory, also the Dex bind password. Install-time only.
+    adminPass: ""
+    baseRoot: "dc=terrakube,dc=local"
+    containerSecurityContext:
+      # [verified] bitnami slapd carries the file capability cap_net_bind_service=eip; exec fails with
+      # "Operation not permitted" unless that capability is allowed and privilege escalation stays enabled.
+      capabilities:
+        drop: ["ALL"]
+        add: ["NET_BIND_SERVICE"]
+      seccompProfile:
+        type: RuntimeDefault
+
+  # ---------------------------------------------------------------------------
+  # Dex  [docs: User Authentication (DEX); subchart keys marked [dex]]
+  # ---------------------------------------------------------------------------
+  dex:
+    enabled: true
+    # Secret with GCP credentials is only needed for the Google connector. [chart: secret-dex.yaml]
+    existingSecret: false
+    # storage.type memory is per-pod, so one replica. Dex HA needs a shared storage
+    # backend, which Terrakube does not document (docs/production.md). [dex] [assume]
+    replicaCount: 1
+    # Memory storage needs no Kubernetes API access; skip the subchart's ClusterRole for CRDs. [dex]
+    rbac:
+      create: false
+    env:
+      # Default is already true; set explicitly because bindPW below is read from the
+      # environment. [dex: pkg/featureflags set.go, DEX_EXPAND_ENV]
+      DEX_EXPAND_ENV: "true"
+    envVars:
+      # Rendered by templates/secret-dex-ldap-bind.yaml from terrakube.openldap.adminPass. [dex]
+      - name: LDAP_BIND_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: terrakube-dex-ldap-bind
+            key: bindPassword
+    resources:                       # [dex] [assume]
+      requests: { cpu: 50m, memory: 64Mi }
+      limits:   { cpu: 200m, memory: 256Mi }
+    securityContext:                 # [dex] container security context
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+    config:
+      # Public API URL + /dex. [docs: Ingress Configuration -> Things that must line up]
+      issuer: https://api.terrakube.example.com/dex
+      storage:
+        type: memory
+      web:
+        http: 0.0.0.0:5556
+        # The UI calls Dex from the browser; the docs use ['*']. [assume]
+        allowedOrigins: ['https://ui.terrakube.example.com']
+      oauth2:
+        responseTypes: ["code", "token", "id_token"]
+        skipApprovalScreen: true
+      connectors:
+        # Same shape as the upstream default connector, pointed at our own users. [chart: values.yaml]
+        - type: ldap
+          id: ldap
+          name: "Local users"
+          config:
+            host: terrakube-openldap-service:1389
+            # Dex -> OpenLDAP stays inside the namespace; TLS for the bundled directory
+            # is not configured by the upstream chart. [chart]
+            insecureNoSSL: true
+            bindDN: cn=admin,dc=terrakube,dc=local
+            bindPW: $LDAP_BIND_PASSWORD
+            usernamePrompt: Email Address
+            userSearch:
+              baseDN: ou=users,dc=terrakube,dc=local
+              filter: "(objectClass=person)"
+              username: mail
+              idAttr: DN
+              emailAttr: mail
+              nameAttr: cn
+            groupSearch:
+              baseDN: ou=Groups,dc=terrakube,dc=local
+              filter: "(objectClass=groupOfNames)"
+              userMatchers:
+                - userAttr: DN
+                  groupAttr: member
+              nameAttr: cn
+      staticClients:
+        - id: terrakube
+          name: terrakube
+          public: true
+          redirectURIs:
+            - 'https://ui.terrakube.example.com'
+            - 'http://localhost:10000/login'     # terraform login (plain Dex) [docs]
+            - 'http://localhost:10001/login'     # terraform login (plain Dex) [docs]
+            - '/device/callback'
+            - 'https://api.terrakube.example.com/oauth/callback'   # TerraformLoginEnabled broker [docs: CLI-driven Workflow]
+
+  # ---------------------------------------------------------------------------
+  # Storage: bundled MinIO  [docs: Helm Chart; chart: configMap-*.yaml]
+  # ---------------------------------------------------------------------------
+  storage:
+    defaultStorage: true
+    # Executor reads/writes current state through the API with workspace-scoped
+    # tokens. Chart default; Terrakube itself defaults to off. [docs: Executor HTTP State Backend]
+    httpBackend: true
+    default:
+      region: "us-east-1"
+      endpoint: ""        # chart derives http://<release>-minio:9000 [chart: configMap-api.yaml]
+
+  minio:                                   # [sub:minio]
+    image:
+      repository: bitnamilegacy/minio
+      tag: 2025.7.23-debian-12-r3
+    clientImage:
+      repository: bitnamilegacy/minio-client
+      tag: 2025.7.21-debian-12-r2
+    console:
+      enabled: false
+    auth:
+      rootUser: "terrakube"
+      rootPassword: ""                     # install-time
+    defaultBuckets: "terrakube"
+    persistence:
+      enabled: true
+      size: 20Gi                           # [assume] state, plans, logs, module zips, binaries
+
+  # ---------------------------------------------------------------------------
+  # Database: bundled PostgreSQL  [docs: Database Backend]
+  # ---------------------------------------------------------------------------
+  postgresql:                              # [sub:postgresql]
+    image:
+      repository: bitnamilegacy/postgresql
+      tag: 17.6.0-debian-12-r4
+    auth:
+      username: "terrakube"
+      password: ""                         # install-time
+      database: "terrakube"
+    primary:
+      persistence:
+        enabled: true
+        size: 8Gi                          # [assume]
+
+  # ---------------------------------------------------------------------------
+  # Redis-compatible: bundled Valkey. Required for >1 API or executor replica. [docs: External Redis]
+  # ---------------------------------------------------------------------------
+  valkey:                                  # [sub:valkey]
+    auth:
+      enabled: true
+      aclUsers:
+        default:
+          permissions: "~* &* +@all"
+          password: ""                     # install-time
+
+  # ---------------------------------------------------------------------------
+  # API
+  # ---------------------------------------------------------------------------
+  api:
+    enabled: true
+    version: "2.34.3"                      # pin all four components together [docs: Helm Chart]
+    replicaCount: "2"
+    existingSecret: false                  # chart renders terrakube-api-secrets from the --set-string values
+    defaultDatabase: true
+    defaultRedis: true
+    loadSampleData: false                  # no demo organizations [docs: Helm Chart production checklist]
+    properties:
+      databaseType: "POSTGRESQL"
+      databaseSchema: "public"
+      databaseSslMode: "disable"           # in-namespace bundled PostgreSQL [docs: PostgreSQL]
+      databasePort: "5432"
+      redisPort: "6379"
+      executorUrl: "http://terrakube-executor-service:8090"
+      stateMaxSizeBytes: "104857600"
+    env:
+      # Production token controls. [docs: Recommended Settings]
+      - name: TokenAllowPatIssuance
+        value: "false"
+      - name: TokenMaxDays
+        value: "30"
+      - name: DexAudienceValidation
+        value: "true"
+      # `terraform login` through the Terrakube broker; needs HTTPS. scripts/configure.sh
+      # turns it off in http mode. [docs: CLI-driven Workflow -> Terraform login]
+      - name: TerraformLoginEnabled
+        value: "true"
+      - name: TerraformLoginApiUrl
+        value: "https://api.terrakube.example.com"
+      - name: TerraformLoginDefaultDays
+        value: "30"
+      - name: TerraformLoginMaxDays
+        value: "30"
+      # Only matters with otel.enabled=true: export metrics, not traces. [assume]
+      - name: OTEL_TRACES_EXPORTER
+        value: "none"
+    resources:                             # [assume] Spring Boot on Java 25
+      requests: { cpu: 500m, memory: 1Gi }
+      limits:   { cpu: "2",  memory: 2Gi }
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      runAsUser: 1000                      # [verified] azbuilder images run as user heroku, uid/gid 1000; kubelet needs a numeric uid for runAsNonRoot
+      runAsGroup: 1000
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: terrakube-api
+    otel:
+      enabled: false                       # values/observability.yaml turns it on
+      metrics: { port: "9464", host: "0.0.0.0" }
+      traces:  { type: "", endpoint: "" }
+
+  # ---------------------------------------------------------------------------
+  # Executor: one job per pod, size replicaCount to peak concurrent runs. [docs: Self-Hosted Agents]
+  # ---------------------------------------------------------------------------
+  executor:
+    enabled: true
+    version: "2.34.3"
+    replicaCount: "2"
+    existingSecret: false
+    emptyDirSecret: true                   # mandatory from 2.34.0 [docs: Upgrading]
+    initSecretImage: "busybox:1.37.0"
+    initRestartPolicy: "Always"            # native sidecar on Kubernetes >= 1.29, init container otherwise [chart]
+    apiServiceUrl: "http://terrakube-api-service:8080"
+    properties:
+      # Fork and pin this repository for production; it is cloned into every job. [docs: Terraform Execution Flow]
+      toolsRepository: "https://github.com/terrakube-io/terrakube-extensions"
+      toolsBranch: "main"
+      maxJobDurationMinutes: "360"
+      httpBackend: true
+    env:
+      # Step output stays out of `kubectl logs` (2.34 default), explicit here. [docs: Executor Log Output]
+      - name: ExecutorLogsEchoToServiceLog
+        value: "false"
+      # Provider cache on the emptyDir below. [docs: Provider Cache]
+      - name: TF_PLUGIN_CACHE_DIR
+        value: "/home/cnb/.terraform.d/plugin-cache"
+      - name: OTEL_TRACES_EXPORTER
+        value: "none"
+    volumes:
+      - name: cache-volume
+        emptyDir:
+          sizeLimit: 2Gi
+    volumeMounts:
+      - mountPath: /home/cnb/.terraform.d/plugin-cache
+        name: cache-volume
+    resources:                             # [assume] Terraform providers are memory hungry
+      requests: { cpu: 500m, memory: 1Gi }
+      limits:   { cpu: "2",  memory: 4Gi }
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    # fsGroup 1000 is required by the secret init container; keep it. [chart: values.yaml comment]
+    securityContext:
+      fsGroup: 1000
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      runAsUser: 1000                      # [verified] azbuilder images run as user heroku, uid/gid 1000; kubelet needs a numeric uid for runAsNonRoot
+      runAsGroup: 1000
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+    otel:
+      enabled: false
+      metrics: { port: "9464", host: "0.0.0.0" }
+      traces:  { type: "", endpoint: "" }
+
+  # ---------------------------------------------------------------------------
+  # Registry  [docs: Private Registry]
+  # ---------------------------------------------------------------------------
+  registry:
+    enabled: true
+    version: "2.34.3"
+    replicaCount: "2"
+    existingSecret: false
+    env:
+      - name: DexAudienceValidation       # [docs: Recommended Settings]
+        value: "true"
+      - name: TerraformLoginEnabled       # same broker settings as the API [docs: CLI-driven Workflow]
+        value: "true"
+      - name: TerraformLoginApiUrl
+        value: "https://api.terrakube.example.com"
+      - name: OTEL_TRACES_EXPORTER
+        value: "none"
+    resources:                             # [assume]
+      requests: { cpu: 250m, memory: 512Mi }
+      limits:   { cpu: "1",  memory: 1Gi }
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      runAsUser: 1000                      # [verified] azbuilder images run as user heroku, uid/gid 1000; kubelet needs a numeric uid for runAsNonRoot
+      runAsGroup: 1000
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+    otel:
+      enabled: false
+      metrics: { port: "9464", host: "0.0.0.0" }
+      traces:  { type: "", endpoint: "" }
+
+  # ---------------------------------------------------------------------------
+  # UI (static site, nginx-unprivileged)
+  # ---------------------------------------------------------------------------
+  ui:
+    enabled: true
+    version: "2.34.3"
+    replicaCount: "2"
+    existingSecret: false
+    resources:                             # [assume]
+      requests: { cpu: 50m,  memory: 64Mi }
+      limits:   { cpu: 200m, memory: 128Mi }
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+
+  # ---------------------------------------------------------------------------
+  # Ingress: three hostnames, Dex under the API host. [docs: Ingress Configuration]
+  # ---------------------------------------------------------------------------
+  ingress:
+    useTls: true
+    includeTlsHosts: true
+    controller: "generic"                  # any Ingress controller; nginx annotations below are ignored elsewhere
+    ui:
+      enabled: true
+      domain: "ui.terrakube.example.com"
+      path: "/"
+      pathType: "Prefix"
+      ingressClassName: "nginx"
+      useTls: true
+      tlsSecretName: tls-terrakube-ui
+      annotations:
+        cert-manager.io/cluster-issuer: "letsencrypt-prod"   # [docs: Azure Active Directory example]
+        nginx.ingress.kubernetes.io/use-regex: "true"
+    api:
+      enabled: true
+      domain: "api.terrakube.example.com"
+      path: "/"
+      pathType: "Prefix"
+      ingressClassName: "nginx"
+      useTls: true
+      tlsSecretName: tls-terrakube-api
+      annotations:
+        cert-manager.io/cluster-issuer: "letsencrypt-prod"
+        nginx.ingress.kubernetes.io/use-regex: "true"
+        # Pass the Authorization header through; ConfigMap custom-headers is rendered by the
+        # chart when ingressClassName is nginx. Namespace must be "terrakube". [chart: configMap-ingress.yaml]
+        nginx.ingress.kubernetes.io/proxy-set-headers: "terrakube/custom-headers"
+        # Configuration and state uploads, long-lived log streams. [assume]
+        nginx.ingress.kubernetes.io/proxy-body-size: "512m"
+        nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+        nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    registry:
+      enabled: true
+      domain: "registry.terrakube.example.com"
+      path: "/"
+      pathType: "Prefix"
+      ingressClassName: "nginx"
+      useTls: true
+      tlsSecretName: tls-terrakube-registry
+      annotations:
+        cert-manager.io/cluster-issuer: "letsencrypt-prod"
+        nginx.ingress.kubernetes.io/use-regex: "true"
+        nginx.ingress.kubernetes.io/proxy-set-headers: "terrakube/custom-headers"
+        nginx.ingress.kubernetes.io/proxy-body-size: "512m"
+    dex:
+      enabled: true
+      path: "/dex/"
+      pathType: "Prefix"
+    executor:
+      enabled: false                       # the API reaches the executor inside the cluster [docs]
+
+# =============================================================================
+# Local users and groups (rendered into the OpenLDAP LDIF by this chart)
+#
+# passwordHash must be an LDAP hash such as {SSHA}... Generate with
+#   scripts/hash-password.sh            (one user)
+#   scripts/gen-secrets.sh              (initial admin, writes secrets.local/local-users.yaml)
+# Users sign in with `email` and their password. Team names in Terrakube must equal
+# group names here, case sensitive. [docs: Team Management]
+# =============================================================================
+localUsers:
+  enabled: true
+  organizationName: "Terrakube"
+  users:
+    - username: admin
+      lastName: Administrator
+      email: admin@terrakube.local
+      passwordHash: "CHANGE_ME_RUN_scripts/gen-secrets.sh"
+  groups:
+    - name: TERRAKUBE_ADMIN
+      members: [admin]
+    - name: TERRAKUBE_DEVELOPERS
+      members: [admin]
+
+# =============================================================================
+# Extras rendered by this chart (off by default)
+# =============================================================================
+networkPolicies:
+  enabled: false
+  # Namespace label of your ingress controller (ingress-nginx default shown).
+  ingressNamespaceSelector:
+    kubernetes.io/metadata.name: ingress-nginx
+  # Excluded from the "internet on 443" rules so they stay namespace-scoped.
+  privateCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+  extraApiEgress: []
+  extraExecutorEgress: []
+
+monitoring:
+  podMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}

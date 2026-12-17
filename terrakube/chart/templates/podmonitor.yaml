@@ -1,0 +1,27 @@
+{{- /*
+Scrapes the Prometheus endpoint the OpenTelemetry Java agent opens when
+terrakube.{api,executor,registry}.otel.enabled=true (docs: Open Telemetry -> Helm chart,
+port 9464). Requires the Prometheus Operator PodMonitor CRD; disabled by default.
+*/ -}}
+{{- if .Values.monitoring.podMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: terrakube
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    {{- with .Values.monitoring.podMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [terrakube-api, terrakube-executor, terrakube-registry]
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.monitoring.podMonitor.interval }}
+{{- end }}

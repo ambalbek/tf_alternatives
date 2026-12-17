@@ -1,0 +1,20 @@
+# Managed PostgreSQL. [docs: PostgreSQL]
+# Install with: --set-string terrakube.api.properties.databasePassword="$POSTGRES_PASSWORD"
+# The chart writes it into Secret terrakube-api-secrets as DatasourcePassword. [chart: secrets-api.yaml]
+terrakube:
+  api:
+    defaultDatabase: false
+    properties:
+      databaseType: "POSTGRESQL"
+      databaseHostname: "CHANGE_ME.postgres.example.internal"
+      databaseName: "terrakube"
+      databaseUser: "terrakube"
+      databaseSchema: "public"
+      databasePort: "5432"
+      # disable | allow | prefer | require | verify-ca | verify-full [docs: PostgreSQL]
+      databaseSslMode: "verify-full"
+      databasePassword: ""
+  postgresql:
+    primary:
+      persistence:
+        enabled: false

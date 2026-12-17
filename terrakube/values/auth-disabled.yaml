@@ -1,0 +1,22 @@
+# Sign-in disabled for now: no OpenLDAP, no local users, no identity provider.
+#
+# Terrakube itself has no login; Dex must provide one. With this overlay Dex starts with its
+# built-in password database enabled and empty, so the UI and the Dex login page render, but
+# nobody can sign in (and `terraform login` cannot complete) until you replace this file with
+# values/idp-entra-id.yaml or remove it to return to local users. API, executor, registry and
+# UI run normally; storage and database are untouched.
+#
+# Why not simply "no connectors": Dex's local connector keeps the login flow valid and gives
+# a clear "invalid credentials" instead of a Dex error page. [dex: cmd/dex/serve.go]
+terrakube:
+  security:
+    useOpenLDAP: false      # OpenLDAP Deployment, Service and users Secret are not rendered
+    existingSecret: false
+  dex:
+    envVars: []             # drops the LDAP bind password reference
+    config:
+      enablePasswordDB: true
+      staticPasswords: []
+      connectors: []
+localUsers:
+  enabled: false            # disables this chart's LDIF and Dex bind Secrets

@@ -1,0 +1,13 @@
+# generated secrets and keys: never commit
+secrets.local/
+*.pem
+*.key
+*.tfvars
+!*.auto.tfvars.example
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+# render output
+rendered/

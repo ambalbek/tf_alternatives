@@ -1,0 +1,23 @@
+# Prometheus-scrapable metrics from API, executor and registry. [docs: Open Telemetry -> Helm chart]
+# OTEL_TRACES_EXPORTER=none is already set in the base env lists, so only metrics are exported.
+terrakube:
+  api:
+    otel:
+      enabled: true
+      metrics: { port: "9464", host: "0.0.0.0" }
+      traces:  { type: "", endpoint: "" }
+  executor:
+    otel:
+      enabled: true
+      metrics: { port: "9464", host: "0.0.0.0" }
+      traces:  { type: "", endpoint: "" }
+  registry:
+    otel:
+      enabled: true
+      metrics: { port: "9464", host: "0.0.0.0" }
+      traces:  { type: "", endpoint: "" }
+monitoring:
+  podMonitor:
+    enabled: true
+    interval: 30s
+    labels: {}            # e.g. release: kube-prometheus-stack

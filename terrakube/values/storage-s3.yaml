@@ -1,0 +1,38 @@
+# S3 bucket with IAM role authentication (no static keys). [docs: Amazon Cloud Storage -> Using Role Authentication]
+# Bind the IAM role to the three ServiceAccounts with IRSA or EKS Pod Identity; the chart does
+# not create ServiceAccounts for executor and registry, create them yourself and name them below.
+# The env lists below REPLACE the base lists (Helm does not merge lists), so the base entries are repeated.
+terrakube:
+  storage:
+    defaultStorage: false
+    aws:
+      bucketName: "CHANGE_ME-terrakube-bucket"
+      region: "CHANGE_ME-us-east-1"
+  api:
+    serviceAccountName: "terrakube-api"
+    env:
+      - { name: AwsEnableRoleAuth, value: "true" }
+      - { name: TokenAllowPatIssuance, value: "false" }
+      - { name: TokenMaxDays, value: "30" }
+      - { name: DexAudienceValidation, value: "true" }
+      - { name: TerraformLoginEnabled, value: "true" }
+      - { name: TerraformLoginApiUrl, value: "https://api.terrakube.example.com" }
+      - { name: TerraformLoginDefaultDays, value: "30" }
+      - { name: TerraformLoginMaxDays, value: "30" }
+      - { name: OTEL_TRACES_EXPORTER, value: "none" }
+  executor:
+    serviceAccountName: "terrakube-executor"
+    env:
+      - { name: AwsEnableRoleAuth, value: "true" }
+      - { name: AwsIncludeBackendKeys, value: "false" }
+      - { name: ExecutorLogsEchoToServiceLog, value: "false" }
+      - { name: TF_PLUGIN_CACHE_DIR, value: "/home/cnb/.terraform.d/plugin-cache" }
+      - { name: OTEL_TRACES_EXPORTER, value: "none" }
+  registry:
+    serviceAccountName: "terrakube-registry"
+    env:
+      - { name: AwsEnableRoleAuth, value: "true" }
+      - { name: DexAudienceValidation, value: "true" }
+      - { name: TerraformLoginEnabled, value: "true" }
+      - { name: TerraformLoginApiUrl, value: "https://api.terrakube.example.com" }
+      - { name: OTEL_TRACES_EXPORTER, value: "none" }

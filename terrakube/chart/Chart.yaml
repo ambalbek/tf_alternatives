@@ -1,0 +1,19 @@
+apiVersion: v2
+name: terrakube-platform
+description: >-
+  Umbrella chart that deploys Terrakube (upstream chart 4.7.20, app 2.34.3) with local
+  username/password sign-in through the bundled OpenLDAP directory, plus the Secrets,
+  NetworkPolicies and monitoring objects the upstream chart does not render.
+type: application
+version: 1.0.0
+appVersion: "2.34.3"
+home: https://docs.terrakube.io
+sources:
+  - https://github.com/terrakube-io/terrakube-helm-chart
+  - https://github.com/terrakube-io/terrakube
+dependencies:
+  - name: terrakube
+    version: "4.7.20"
+    repository: "https://charts.terrakube.io"
+    # The packaged chart is vendored in ./charts so `helm install` works offline.
+    # Run `helm dependency update` only when bumping the version above.

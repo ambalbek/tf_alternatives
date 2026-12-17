@@ -1,0 +1,33 @@
+# Local lab overlay (Minikube, kind): one replica per component, no PodDisruptionBudgets, smaller
+# resources and volumes. Pair with `scripts/configure.sh <minikube-ip>.nip.io https` plus mkcert TLS Secrets and
+# `security.caCerts` (recipe: docs/operations.md, "Local lab over HTTPS"). Plain http cannot sign in.
+# Keys: <component>.replicaCount and .podDisruptionBudget.enabled [chart: deployment-*.yaml, pdb-*.yaml],
+# <component>.resources [chart], minio.persistence.size and postgresql.primary.persistence.size [subcharts].
+# Not for production: a single executor means one run at a time, and Java memory limits are tight.
+terrakube:
+  api:
+    replicaCount: "1"
+    podDisruptionBudget: { enabled: false }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits:   { cpu: "1",  memory: 1536Mi }
+  executor:
+    replicaCount: "1"
+    podDisruptionBudget: { enabled: false }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits:   { cpu: "2",  memory: 2Gi }
+  registry:
+    replicaCount: "1"
+    podDisruptionBudget: { enabled: false }
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits:   { cpu: 500m, memory: 768Mi }
+  ui:
+    replicaCount: "1"
+    podDisruptionBudget: { enabled: false }
+  minio:
+    persistence: { size: 5Gi }
+  postgresql:
+    primary:
+      persistence: { size: 2Gi }

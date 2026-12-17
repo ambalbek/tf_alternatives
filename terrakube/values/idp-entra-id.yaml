@@ -1,0 +1,33 @@
+# Microsoft Entra ID sign-in instead of local users. [docs: Azure Active Directory; Dex Microsoft connector]
+# Before installing:
+#   1. App registration with redirect URI https://api.terrakube.example.com/dex/callback and the
+#      delegated permission Directory.Read.All with admin consent (needed for the groups claim). [docs]
+#   2. kubectl -n terrakube create secret generic terrakube-dex-connector \
+#        --from-literal=clientID=<app id> --from-literal=clientSecret=<secret>
+# Group names arrive as display names (Dex default groupNameFormat), so adminGroup is the
+# Entra group's display name. [dex]
+terrakube:
+  security:
+    useOpenLDAP: false
+    existingSecret: false
+    adminGroup: "CHANGE_ME-entra-group-display-name"
+  dex:
+    envVars:
+      - name: ENTRA_CLIENT_ID
+        valueFrom: { secretKeyRef: { name: terrakube-dex-connector, key: clientID } }
+      - name: ENTRA_CLIENT_SECRET
+        valueFrom: { secretKeyRef: { name: terrakube-dex-connector, key: clientSecret } }
+    config:
+      connectors:
+        - type: microsoft
+          id: microsoft
+          name: "Microsoft Entra ID"
+          config:
+            clientID: $ENTRA_CLIENT_ID
+            clientSecret: $ENTRA_CLIENT_SECRET
+            redirectURI: "https://api.terrakube.example.com/dex/callback"
+            tenant: "CHANGE_ME-tenant-id"
+            onlySecurityGroups: true     # [dex] optional
+            emailToLowercase: true       # [dex] optional
+localUsers:
+  enabled: false

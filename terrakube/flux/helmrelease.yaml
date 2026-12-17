@@ -1,0 +1,50 @@
+# Builds the umbrella chart from Git. The vendored upstream chart in chart/charts means Flux
+# needs no access to charts.terrakube.io. Values files are read from the same Git source;
+# secrets come from one Kubernetes Secret through valuesFrom.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: terrakube
+  namespace: terrakube          # must stay "terrakube": the chart's nginx proxy-set-headers annotation references it
+spec:
+  interval: 10m
+  timeout: 20m                  # bundled PostgreSQL, MinIO and Valkey need time on first install
+  releaseName: terrakube        # keeps service names such as terrakube-postgresql and terrakube-valkey
+  chart:
+    spec:
+      chart: ./terrakube/chart
+      sourceRef:
+        kind: GitRepository
+        name: terrakube-kit
+        namespace: flux-system
+      interval: 5m
+      # values.yaml of the chart is NOT read automatically when valuesFiles is set; list it first,
+      # then any overlays from terrakube/values. Paths are relative to the Git source root.
+      valuesFiles:
+        - terrakube/chart/values.yaml
+        # - terrakube/values/storage-azure.yaml
+        # - terrakube/values/auth-disabled.yaml   # no sign-in yet; remove when an IdP overlay is added
+        # - terrakube/values/observability.yaml
+  install:
+    createNamespace: true
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+      remediateLastFailure: true
+  driftDetection:
+    mode: enabled
+  # dependsOn:
+  #   - name: ingress-nginx
+  #     namespace: ingress-nginx
+  #   - name: cert-manager
+  #     namespace: cert-manager
+  valuesFrom:
+    # One Secret, one key: passwords and local users as a values document, produced by
+    # externalsecret.yaml (or the SOPS-encrypted secret-values.sops.yaml). valuesKey defaults
+    # to values.yaml; written out for clarity. Not optional: the chart cannot start without it.
+    - kind: Secret
+      name: terrakube-secrets
+      valuesKey: values.yaml
